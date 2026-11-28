@@ -9,7 +9,7 @@ DEFAULT_COLUMNS = {
     "name_col": "الاسم",
     "national_id_col": "الرقم القومي",
     "entity_col": "الجهة",
-    "profession_col": "المهنة",
+    "profession_col": "التشغيل",
     "fallback_mode": "error",
     "fallback_note": "لم تنطبق أي قاعدة على هذا السجل",
 }
@@ -30,7 +30,7 @@ class DatabaseManager:
         return conn
 
     def _init_db(self) -> None:
-        """إنشاء الجداول الأساسية إذا لم تكن موجودة."""
+        """إنشاء الجداول الأساسية وتحديث القيم الافتراضية القديمة إن وجدت."""
         with self._connect() as conn:
             conn.executescript(
                 """
@@ -61,10 +61,18 @@ class DatabaseManager:
                     name_col TEXT NOT NULL DEFAULT 'الاسم',
                     national_id_col TEXT NOT NULL DEFAULT 'الرقم القومي',
                     entity_col TEXT NOT NULL DEFAULT 'الجهة',
-                    profession_col TEXT NOT NULL DEFAULT 'المهنة',
+                    profession_col TEXT NOT NULL DEFAULT 'التشغيل',
                     fallback_mode TEXT NOT NULL DEFAULT 'error',
                     fallback_note TEXT NOT NULL DEFAULT 'لم تنطبق أي قاعدة على هذا السجل'
                 );
+                """
+            )
+            # تحديث القيمة القديمة 'المهنة' إلى 'التشغيل' للشيتات غير المعدّلة يدويًا
+            conn.execute(
+                """
+                UPDATE sheet_settings
+                SET profession_col = 'التشغيل'
+                WHERE profession_col = 'المهنة'
                 """
             )
             conn.commit()
@@ -376,7 +384,7 @@ class DatabaseManager:
             ON CONFLICT(sheet_name, target_entity) DO UPDATE SET
                 color_hex = excluded.color_hex
             """,
-            (clean_sheet_name := clean_text(sheet_name), clean_target, clean_color),
+            (clean_text(sheet_name), clean_target, clean_color),
         )
 
     def _ensure_default_color(
@@ -397,7 +405,6 @@ class DatabaseManager:
             (clean_sheet, clean_target),
         ).fetchone()
         if not existing:
-            # لون هادئ افتراضي متناسق مع الجداول
             palette = [
                 "#D9E1F2", "#E2EFDA", "#FFF2CC", "#FCE4D6",
                 "#EDEDED", "#DDEBF7", "#F2DCDB", "#EBF1DE",

@@ -5,8 +5,21 @@ from typing import Any, Dict, List
 from core.reporter import ReportGenerator
 
 
+def _maximize_window(win: tk.Misc) -> None:
+    """فتح النافذة بكامل الشاشة على ويندوز مع بديل آمن."""
+    try:
+        win.state("zoomed")
+    except tk.TclError:
+        try:
+            w = win.winfo_screenwidth()
+            h = win.winfo_screenheight()
+            win.geometry(f"{w}x{h}+0+0")
+        except tk.TclError:
+            pass
+
+
 class ReportWindow(tk.Toplevel):
-    """شاشة عرض التقرير التفصيلي بالعربية بعد انتهاء المعالجة."""
+    """شاشة عرض التقرير التفصيلي بالعربية (RTL) بعد انتهاء المعالجة."""
 
     def __init__(self, parent: tk.Misc, report_data: Dict[str, Any]):
         super().__init__(parent)
@@ -14,8 +27,8 @@ class ReportWindow(tk.Toplevel):
         self.reporter = ReportGenerator()
 
         self.title("التقرير التفصيلي للمعالجة")
-        self.geometry("1120x680")
-        self.minsize(950, 580)
+        self.geometry("1280x760")
+        self.minsize(1000, 620)
         self.configure(bg="#F4F6F9")
 
         self._all_sheet_summaries: List[Dict[str, Any]] = list(report_data.get("sheets_summary", []))
@@ -23,31 +36,25 @@ class ReportWindow(tk.Toplevel):
             self._all_sheet_summaries.append(report_data["consolidated_summary"])
 
         self._build_ui()
+        _maximize_window(self)
         self._populate_sheets_table()
         self._populate_entities_table()
-        try:
-            self.state("zoomed")
-        except tk.TclError:
-            try:
-                self.geometry(f"{self.winfo_screenwidth()}x{self.winfo_screenheight()}+0+0")
-            except tk.TclError:
-                pass
 
     def _build_ui(self) -> None:
         style = ttk.Style(self)
         style.theme_use("clam")
         style.configure("TLabel", font=("Tahoma", 10), background="#F4F6F9")
-        style.configure("TButton", font=("Tahoma", 10), padding=5)
-        style.configure("Treeview", font=("Tahoma", 10), rowheight=25)
+        style.configure("TButton", font=("Tahoma", 10), padding=6)
+        style.configure("Treeview", font=("Tahoma", 10), rowheight=27)
         style.configure("Treeview.Heading", font=("Tahoma", 10, "bold"))
 
         top_bar = tk.Frame(self, bg="#F4F6F9")
-        top_bar.pack(fill="x", padx=12, pady=(10, 4))
+        top_bar.pack(fill="x", padx=12, pady=(10, 6))
 
         out_path = self.report_data.get("output_path", "")
         tk.Label(
             top_bar,
-            text=f"ملف الإخراج: {out_path}",
+            text=f"ملف الإخراج  {out_path}",
             font=("Tahoma", 10, "bold"),
             bg="#F4F6F9",
             fg="#1F4E78",
@@ -55,44 +62,48 @@ class ReportWindow(tk.Toplevel):
 
         ttk.Button(top_bar, text="حفظ تقرير المراجعة (.xlsx)", command=self._save_audit_report).pack(side="left")
 
-        # القسم الأول: ملخص مستوى كل شيت + المجمع
+        # القسم الأول: ملخص مستوى كل شيت + المجمع (مرتب من اليمين لليسار)
         sheets_frame = ttk.LabelFrame(self, text="ملخص على مستوى كل شيت (شامل المجمع)", padding=8)
         sheets_frame.pack(fill="both", expand=True, padx=12, pady=6)
 
-        s_cols = ("sheet", "total", "old_ents", "new_ents", "changed", "unchanged", "error")
+        s_cols = ("error", "unchanged", "changed", "new_ents", "old_ents", "total", "sheet")
         self.sheets_tree = ttk.Treeview(sheets_frame, columns=s_cols, show="headings", height=8)
-        self.sheets_tree.heading("sheet", text="اسم الشيت")
-        self.sheets_tree.heading("total", text="إجمالي الأفراد")
-        self.sheets_tree.heading("old_ents", text="الجهات القديمة")
-        self.sheets_tree.heading("new_ents", text="الجهات الجديدة")
-        self.sheets_tree.heading("changed", text="تم تغيير الجهة")
-        self.sheets_tree.heading("unchanged", text="لم تتغير الجهة")
-        self.sheets_tree.heading("error", text="أخطاء")
+        self.sheets_tree.heading("sheet", text="اسم الشيت", anchor="center")
+        self.sheets_tree.heading("total", text="إجمالي الأفراد", anchor="center")
+        self.sheets_tree.heading("old_ents", text="الجهات القديمة", anchor="center")
+        self.sheets_tree.heading("new_ents", text="الجهات الجديدة", anchor="center")
+        self.sheets_tree.heading("changed", text="تم تغيير الجهة", anchor="center")
+        self.sheets_tree.heading("unchanged", text="لم تتغير الجهة", anchor="center")
+        self.sheets_tree.heading("error", text="أخطاء", anchor="center")
 
-        self.sheets_tree.column("sheet", width=220, anchor="e")
+        self.sheets_tree.column("sheet", width=220, anchor="center")
         for col in ("total", "old_ents", "new_ents", "changed", "unchanged", "error"):
             self.sheets_tree.column(col, width=130, anchor="center")
 
         self.sheets_tree.pack(fill="both", expand=True)
         self.sheets_tree.bind("<<TreeviewSelect>>", lambda _e: self._populate_entities_table())
 
-        # القسم الثاني: تفاصيل مستوى كل جهة داخل الشيت المحدد
-        entities_frame = ttk.LabelFrame(self, text="تفاصيل كل جهة داخل الشيت المحدد", padding=8)
+        # القسم الثاني: تفاصيل مستوى كل جهة داخل الشيت المحدد (مرتب حسب الأولوية ومن اليمين لليسار)
+        entities_frame = ttk.LabelFrame(
+            self,
+            text="تفاصيل كل جهة داخل الشيت المحدد (مرتبة حسب الأولوية)",
+            padding=8,
+        )
         entities_frame.pack(fill="both", expand=True, padx=12, pady=(4, 12))
 
-        e_cols = ("entity", "total", "changed", "unchanged", "error", "error_type")
+        e_cols = ("error_type", "error", "unchanged", "changed", "total", "entity")
         self.entities_tree = ttk.Treeview(entities_frame, columns=e_cols, show="headings", height=9)
-        self.entities_tree.heading("entity", text="الجهة")
-        self.entities_tree.heading("total", text="العدد الكلي")
-        self.entities_tree.heading("changed", text="تم تغيير الجهة")
-        self.entities_tree.heading("unchanged", text="لم تتغير الجهة")
-        self.entities_tree.heading("error", text="أخطاء")
-        self.entities_tree.heading("error_type", text="نوع / سبب الخطأ")
+        self.entities_tree.heading("entity", text="الجهة", anchor="center")
+        self.entities_tree.heading("total", text="العدد الكلي", anchor="center")
+        self.entities_tree.heading("changed", text="تم تغيير الجهة", anchor="center")
+        self.entities_tree.heading("unchanged", text="لم تتغير الجهة", anchor="center")
+        self.entities_tree.heading("error", text="أخطاء", anchor="center")
+        self.entities_tree.heading("error_type", text="نوع / سبب الخطأ", anchor="center")
 
-        self.entities_tree.column("entity", width=240, anchor="e")
+        self.entities_tree.column("entity", width=250, anchor="center")
         for col in ("total", "changed", "unchanged", "error"):
             self.entities_tree.column(col, width=120, anchor="center")
-        self.entities_tree.column("error_type", width=340, anchor="e")
+        self.entities_tree.column("error_type", width=360, anchor="center")
 
         self.entities_tree.pack(fill="both", expand=True)
 
@@ -107,13 +118,13 @@ class ReportWindow(tk.Toplevel):
                 "end",
                 iid=iid,
                 values=(
-                    s["sheet_name"],
-                    s["total"],
-                    s["old_entities_count"],
-                    s["new_entities_count"],
-                    s["changed"],
-                    s["unchanged"],
                     s["error"],
+                    s["unchanged"],
+                    s["changed"],
+                    s["new_entities_count"],
+                    s["old_entities_count"],
+                    s["total"],
+                    s["sheet_name"],
                 ),
             )
 
@@ -139,12 +150,12 @@ class ReportWindow(tk.Toplevel):
                 "end",
                 iid=str(e_idx),
                 values=(
-                    item_data["entity_name"],
-                    item_data["total"],
-                    item_data["changed"],
-                    item_data["unchanged"],
-                    item_data["error"],
                     item_data["error_type"],
+                    item_data["error"],
+                    item_data["unchanged"],
+                    item_data["changed"],
+                    item_data["total"],
+                    item_data["entity_name"],
                 ),
             )
 

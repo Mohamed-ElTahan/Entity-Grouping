@@ -5,6 +5,8 @@ from typing import Dict, List, Optional
 from core.db_manager import DatabaseManager
 from core.normalizer import clean_text, normalize_arabic
 
+DEFAULT_OPERATION_CHOICES = ["سواق", "مكتب", "بوفية"]
+
 
 def _maximize_window(win: tk.Misc) -> None:
     """فتح النافذة بكامل الشاشة على ويندوز مع بديل آمن."""
@@ -121,7 +123,7 @@ class RulesWindow(tk.Toplevel):
             ("عمود الاسم", "name_col_var", "الاسم", 14),
             ("عمود الرقم القومي", "nid_col_var", "الرقم القومي", 16),
             ("عمود الجهة", "entity_col_var", "الجهة", 14),
-            ("عمود المهنة", "prof_col_var", "المهنة", 14),
+            ("عمود التشغيل", "prof_col_var", "التشغيل", 14),
         ]
 
         for idx, (label_text, attr_name, default_val, width) in enumerate(cols_spec):
@@ -203,7 +205,7 @@ class RulesWindow(tk.Toplevel):
         self.tree.heading("priority", text="الترتيب", anchor="center")
         self.tree.heading("rule_type", text="نوع القاعدة", anchor="center")
         self.tree.heading("entity", text="الجهة الأصلية", anchor="center")
-        self.tree.heading("profession", text="المهنة", anchor="center")
+        self.tree.heading("profession", text="التشغيل", anchor="center")
         self.tree.heading("target_entity", text="الجهة المستهدفة (الجديدة)", anchor="center")
 
         self.tree.column("priority", width=90, anchor="center")
@@ -239,7 +241,7 @@ class RulesWindow(tk.Toplevel):
         self.rule_type_combo = ttk.Combobox(
             g_type,
             textvariable=self.rule_type_var,
-            values=["جهة فقط", "جهة + مهنة"],
+            values=["جهة فقط", "جهة + تشغيل"],
             state="readonly",
             width=16,
             font=("Tahoma", 10),
@@ -257,13 +259,23 @@ class RulesWindow(tk.Toplevel):
         self.entity_var = tk.StringVar()
         ttk.Entry(g_entity, textvariable=self.entity_var, width=28, justify="center").pack(side="right")
 
-        # مجموعة 3: المهنة
+        # مجموعة 3: التشغيل (اختيارات جاهزة + إمكانية الكتابة)
         g_prof = tk.Frame(form_row1, bg="#F4F6F9")
         g_prof.pack(side="right")
-        tk.Label(g_prof, text="المهنة", font=("Tahoma", 10, "bold"), bg="#F4F6F9").pack(side="right", padx=(0, 6))
+        tk.Label(g_prof, text="التشغيل", font=("Tahoma", 10, "bold"), bg="#F4F6F9").pack(
+            side="right", padx=(0, 6)
+        )
         self.profession_var = tk.StringVar()
-        self.profession_entry = ttk.Entry(g_prof, textvariable=self.profession_var, width=24, justify="center")
-        self.profession_entry.pack(side="right")
+        self.profession_combo = ttk.Combobox(
+            g_prof,
+            textvariable=self.profession_var,
+            values=DEFAULT_OPERATION_CHOICES,
+            state="normal",
+            width=22,
+            font=("Tahoma", 10),
+            justify="center",
+        )
+        self.profession_combo.pack(side="right")
 
         form_row2 = tk.Frame(form_frame, bg="#F4F6F9")
         form_row2.pack(fill="x")
@@ -304,12 +316,15 @@ class RulesWindow(tk.Toplevel):
 
         self._toggle_profession_field()
 
+    def _is_operation_rule(self) -> bool:
+        return self.rule_type_var.get() in ("جهة + تشغيل", "جهة + مهنة")
+
     def _toggle_profession_field(self) -> None:
-        if self.rule_type_var.get() == "جهة + مهنة":
-            self.profession_entry.configure(state="normal")
+        if self._is_operation_rule():
+            self.profession_combo.configure(state="normal")
         else:
             self.profession_var.set("")
-            self.profession_entry.configure(state="disabled")
+            self.profession_combo.configure(state="disabled")
 
     def _load_sheets_list(self) -> None:
         db_sheets = self.db.get_all_sheet_names()
@@ -344,7 +359,8 @@ class RulesWindow(tk.Toplevel):
         self.name_col_var.set(settings.get("name_col", "الاسم"))
         self.nid_col_var.set(settings.get("national_id_col", "الرقم القومي"))
         self.entity_col_var.set(settings.get("entity_col", "الجهة"))
-        self.prof_col_var.set(settings.get("profession_col", "المهنة"))
+        prof_saved = settings.get("profession_col", "التشغيل")
+        self.prof_col_var.set("التشغيل" if prof_saved == "المهنة" else prof_saved)
         self._refresh_rules_table()
         self._clear_form()
 
@@ -394,7 +410,7 @@ class RulesWindow(tk.Toplevel):
         query = normalize_arabic(self.search_var.get())
 
         for r in rules:
-            r_type_ar = "جهة + مهنة" if r["rule_type"] == "entity_profession" else "جهة فقط"
+            r_type_ar = "جهة + تشغيل" if r["rule_type"] == "entity_profession" else "جهة فقط"
             c_hex = colors.get(r["target_entity"], "#D9E1F2")
 
             if query:
@@ -433,7 +449,7 @@ class RulesWindow(tk.Toplevel):
         for r in rules:
             if int(r["id"]) == rule_id:
                 self.selected_rule_id = rule_id
-                self.rule_type_var.set("جهة + مهنة" if r["rule_type"] == "entity_profession" else "جهة فقط")
+                self.rule_type_var.set("جهة + تشغيل" if r["rule_type"] == "entity_profession" else "جهة فقط")
                 self._toggle_profession_field()
                 self.entity_var.set(r["entity"])
                 self.profession_var.set(r["profession"] or "")
@@ -477,8 +493,9 @@ class RulesWindow(tk.Toplevel):
         sheet_name = clean_text(self.sheet_var.get())
         entity = clean_text(self.entity_var.get())
         target = clean_text(self.target_var.get())
-        r_type = "entity_profession" if self.rule_type_var.get() == "جهة + مهنة" else "entity_only"
-        profession = clean_text(self.profession_var.get()) if r_type == "entity_profession" else ""
+        is_op = self._is_operation_rule()
+        r_type = "entity_profession" if is_op else "entity_only"
+        profession = clean_text(self.profession_var.get()) if is_op else ""
 
         if not sheet_name or not entity or not target:
             messagebox.showwarning(
@@ -487,8 +504,12 @@ class RulesWindow(tk.Toplevel):
                 parent=self,
             )
             return
-        if r_type == "entity_profession" and not profession:
-            messagebox.showwarning("بيانات ناقصة", "من فضلك أدخل المهنة عند اختيار قاعدة (جهة + مهنة).", parent=self)
+        if is_op and not profession:
+            messagebox.showwarning(
+                "بيانات ناقصة",
+                "من فضلك اختر أو اكتب التشغيل عند اختيار قاعدة (جهة + تشغيل).",
+                parent=self,
+            )
             return
 
         new_id = self.db.add_rule(
@@ -511,8 +532,9 @@ class RulesWindow(tk.Toplevel):
 
         entity = clean_text(self.entity_var.get())
         target = clean_text(self.target_var.get())
-        r_type = "entity_profession" if self.rule_type_var.get() == "جهة + مهنة" else "entity_only"
-        profession = clean_text(self.profession_var.get()) if r_type == "entity_profession" else ""
+        is_op = self._is_operation_rule()
+        r_type = "entity_profession" if is_op else "entity_only"
+        profession = clean_text(self.profession_var.get()) if is_op else ""
 
         if not entity or not target:
             messagebox.showwarning(
@@ -521,8 +543,12 @@ class RulesWindow(tk.Toplevel):
                 parent=self,
             )
             return
-        if r_type == "entity_profession" and not profession:
-            messagebox.showwarning("بيانات ناقصة", "من فضلك أدخل المهنة عند اختيار قاعدة (جهة + مهنة).", parent=self)
+        if is_op and not profession:
+            messagebox.showwarning(
+                "بيانات ناقصة",
+                "من فضلك اختر أو اكتب التشغيل عند اختيار قاعدة (جهة + تشغيل).",
+                parent=self,
+            )
             return
 
         self.db.update_rule(
@@ -548,3 +574,14 @@ class RulesWindow(tk.Toplevel):
         self.db.delete_rule(self.selected_rule_id)
         self._clear_form()
         self._refresh_rules_table()
+
+    def _move_selected_rule(self, direction: str) -> None:
+        if self.selected_rule_id is None:
+            messagebox.showwarning("تنبيه", "اختر قاعدة من الجدول لتحريكها.", parent=self)
+            return
+        rule_id = self.selected_rule_id
+        self.db.move_rule(rule_id, direction)
+        self._refresh_rules_table()
+        if str(rule_id) in self.tree.get_children():
+            self.tree.selection_set(str(rule_id))
+            self.tree.see(str(rule_id))

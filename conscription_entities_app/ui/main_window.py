@@ -21,7 +21,7 @@ class MainWindow(tk.Tk):
         self.processor = WorkbookProcessor(self.db)
         self.reporter = ReportGenerator()
 
-        self.title("منظومة تجميع وتصنيف جهات التجنيد")
+        self.title("تجميعة الجهات")
         self.geometry("760x420")
         self.minsize(680, 380)
         self.configure(bg="#F4F6F9")
@@ -45,37 +45,52 @@ class MainWindow(tk.Tk):
         style.theme_use("clam")
         style.configure("TLabel", font=("Tahoma", 10), background="#F4F6F9")
         style.configure("TButton", font=("Tahoma", 10), padding=7)
-        style.configure("Primary.TButton", font=("Tahoma", 10, "bold"), padding=8)
+        style.configure(
+            "Primary.TButton",
+            font=("Tahoma", 10, "bold"),
+            padding=8,
+            background="#1F4E78",
+            foreground="#FFFFFF",
+        )
+        style.map(
+            "Primary.TButton",
+            background=[("active", "#163856"), ("pressed", "#102940")],
+            foreground=[("active", "#FFFFFF"), ("pressed", "#FFFFFF")],
+        )
 
         title_lbl = tk.Label(
             self,
-            text="تجميع وتصنيف جهات التجنيد من ملفات الإكسيل",
-            font=("Tahoma", 14, "bold"),
+            text="تجميع الجهات",
+            font=("Tahoma", 15, "bold"),
             bg="#F4F6F9",
             fg="#1F4E78",
         )
-        title_lbl.pack(pady=(18, 12))
+        title_lbl.pack(pady=(20, 14))
 
-        card = ttk.LabelFrame(self, text="إعداد ملفات الإدخال والإخراج", padding=14)
-        card.pack(fill="x", padx=20, pady=8)
+        card = ttk.LabelFrame(self, text="إعداد ملفات الإدخال والإخراج", padding=16)
+        card.pack(fill="x", padx=24, pady=8)
         card.columnconfigure(1, weight=1)
 
-        # ملف الإدخال
-        ttk.Label(card, text="ملف الإكسيل المدخل:").grid(row=0, column=0, padx=(0, 8), pady=6, sticky="e")
-        ttk.Entry(card, textvariable=self.input_path_var, font=("Tahoma", 10)).grid(
-            row=0, column=1, padx=4, pady=6, sticky="ew"
+        # ملف الإدخال (من اليمين لليسار: تسمية -> خانة -> زر)
+        tk.Label(card, text="ملف الإكسيل المدخل", font=("Tahoma", 10, "bold"), bg="#F4F6F9").grid(
+            row=0, column=2, padx=(10, 0), pady=8, sticky="e"
         )
-        ttk.Button(card, text="اختيار ملف الإدخال", command=self._browse_input).grid(
-            row=0, column=2, padx=(8, 0), pady=6
+        ttk.Entry(card, textvariable=self.input_path_var, font=("Tahoma", 10)).grid(
+            row=0, column=1, padx=8, pady=8, sticky="ew"
+        )
+        ttk.Button(card, text="📂 اختيار ملف الإكسيل", width=22, command=self._browse_input).grid(
+            row=0, column=0, padx=(0, 4), pady=8
         )
 
-        # ملف الإخراج
-        ttk.Label(card, text="مكان حفظ ملف الإخراج:").grid(row=1, column=0, padx=(0, 8), pady=6, sticky="e")
-        ttk.Entry(card, textvariable=self.output_path_var, font=("Tahoma", 10)).grid(
-            row=1, column=1, padx=4, pady=6, sticky="ew"
+        # ملف الإخراج (من اليمين لليسار: تسمية -> خانة -> زر)
+        tk.Label(card, text="مكان حفظ ملف الإخراج", font=("Tahoma", 10, "bold"), bg="#F4F6F9").grid(
+            row=1, column=2, padx=(10, 0), pady=8, sticky="e"
         )
-        ttk.Button(card, text="اختيار مكان الحفظ", command=self._browse_output).grid(
-            row=1, column=2, padx=(8, 0), pady=6
+        ttk.Entry(card, textvariable=self.output_path_var, font=("Tahoma", 10)).grid(
+            row=1, column=1, padx=8, pady=8, sticky="ew"
+        )
+        ttk.Button(card, text="💾 اختيار مكان الحفظ", width=22, command=self._browse_output).grid(
+            row=1, column=0, padx=(0, 4), pady=8
         )
 
         # أزرار الإجراءات الرئيسية
@@ -84,13 +99,13 @@ class MainWindow(tk.Tk):
 
         ttk.Button(
             actions_frame,
-            text="إدارة وتعديل القواعد والألوان",
+            text="⚙️ إدارة وتعديل القواعد والألوان",
             command=self._open_rules_window,
         ).pack(side="right", padx=10)
 
         ttk.Button(
             actions_frame,
-            text="بدء المعالجة وعرض التقرير",
+            text="▶️ بدء المعالجة وعرض التقرير",
             style="Primary.TButton",
             command=self._run_processing,
         ).pack(side="right", padx=10)
@@ -99,13 +114,14 @@ class MainWindow(tk.Tk):
         status_bar = tk.Label(
             self,
             textvariable=self.status_var,
-            font=("Tahoma", 9),
+            font=("Tahoma", 9, "bold"),
             bg="#E9EEF5",
-            fg="#222222",
+            fg="#1F4E78",
             anchor="e",
-            padx=12,
+            padx=14,
             pady=8,
-            relief="sunken",
+            relief="groove",
+            borderwidth=1,
         )
         status_bar.pack(side="bottom", fill="x")
 
@@ -136,15 +152,21 @@ class MainWindow(tk.Tk):
             messagebox.showerror("خطأ في قراءة الملف", f"تعذر قراءة شيتات ملف الإكسيل:\n{exc}", parent=self)
 
     def _browse_output(self) -> None:
+        initial_name = "النتيجة_النهائية.xlsx"
+        if self.input_path_var.get().strip():
+            in_p = Path(self.input_path_var.get().strip())
+            initial_name = f"{in_p.stem}_المجمع_والمصنف.xlsx"
+
         file_path = filedialog.asksaveasfilename(
             parent=self,
             title="اختر مكان وحفظ ملف الإكسيل الخارج",
             defaultextension=".xlsx",
-            initialfile="النتيجة_النهائية.xlsx",
+            initialfile=initial_name,
             filetypes=[("ملفات إكسيل", "*.xlsx")],
         )
         if file_path:
             self.output_path_var.set(file_path)
+            self.status_var.set("تم تحديد مكان حفظ ملف الإخراج.")
 
     def _open_rules_window(self) -> None:
         win = RulesWindow(self, db_manager=self.db, detected_sheets=self.detected_sheets)

@@ -5,12 +5,31 @@ import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+from core.normalizer import normalize_arabic
+
+
+def _entity_report_sort_key(
+    ent_key: str,
+    info: Dict[str, Any],
+    rank_lookup: Dict[str, int],
+) -> tuple:
+    """ترتيب الجهات في التقرير حسب الأولوية أولًا، ثم الجهات الأخرى بعدد الأفراد ثم الاسم."""
+    norm_key = normalize_arabic(ent_key)
+    if norm_key in rank_lookup:
+        return (0, rank_lookup[norm_key], -info["total"], ent_key)
+    return (1, 999999, -info["total"], ent_key)
+
 
 class ReportGenerator:
     """توليد التقرير التفصيلي لكل شيت ولكل جهة وتصديره إلى ملف إكسيل للمراجعة."""
 
     @staticmethod
-    def _summarize_records(sheet_label: str, records: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def _summarize_records(
+        sheet_label: str,
+        records: List[Dict[str, Any]],
+        rank_lookup: Dict[str, int] | None = None,
+    ) -> Dict[str, Any]:
+        ranks = rank_lookup or {}
         total = len(records)
         old_entities = {r["old_entity"] for r in records if r.get("old_entity")}
         new_entities = {r["new_entity"] for r in records if r.get("new_entity")}
@@ -19,7 +38,6 @@ class ReportGenerator:
         unchanged_count = sum(1 for r in records if r.get("status") == "unchanged")
         error_count = sum(1 for r in records if r.get("status") == "error")
 
-        # إحصاءات تفصيلية لكل جهة (بالاعتماد على الجهة الجديدة أو القديمة إذا لم تتحدد الجديدة)
         by_entity: Dict[str, Dict[str, Any]] = {}
         for r in records:
             ent_key = r.get("new_entity") or r.get("old_entity") or "غير محدد"
@@ -46,7 +64,10 @@ class ReportGenerator:
                 by_entity[ent_key]["error_types"].add(err_reason)
 
         entity_rows: List[Dict[str, Any]] = []
-        for ent_key, info in sorted(by_entity.items(), key=lambda x: (-x[1]["total"], x[0])):
+        for ent_key, info in sorted(
+            by_entity.items(),
+            key=lambda x: _entity_report_sort_key(x[0], x[1], ranks),
+        ):
             errors_list = sorted(info["error_types"])
             entity_rows.append(
                 {
@@ -72,16 +93,27 @@ class ReportGenerator:
         }
 
     def build_report(self, processing_result: Dict[str, Any]) -> Dict[str, Any]:
-        """بناء التقرير الكامل على مستوى كل شيت (بما في ذلك المجمع) وعلى مستوى كل جهة."""
+        """بناء التقرير الكامل على مستوى كل شيت (بما في ذلك المجمع) وعلى مستوى كل جهة مرتب بالأولوية."""
         sheet_names: List[str] = processing_result.get("sheet_names", [])
         processed_sheets: Dict[str, List[Dict[str, Any]]] = processing_result.get("processed_sheets", {})
         consolidated_records: List[Dict[str, Any]] = processing_result.get("consolidated_records", [])
+        sheet_new_rank_map: Dict[str, Dict[str, int]] = processing_result.get("sheet_new_rank_map", {})
 
         sheets_summary: List[Dict[str, Any]] = []
         for s_name in sheet_names:
-            sheets_summary.append(self._summarize_records(s_name, processed_sheets.get(s_name, [])))
+            sheets_summary.append(
+                self._summarize_records(
+                    s_name,
+                    processed_sheets.get(s_name, []),
+                    rank_lookup=sheet_new_rank_map.get(s_name, {}),
+                )
+            )
 
-        consolidated_summary = self._summarize_records("المجمع", consolidated_records)
+        consolidated_summary = self._summarize_records(
+            "المجمع",
+            consolidated_records,
+            rank_lookup=sheet_new_rank_map.get("المجمع", {}),
+        )
 
         return {
             "output_path": processing_result.get("output_path", ""),
