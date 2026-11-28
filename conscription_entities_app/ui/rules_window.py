@@ -1,13 +1,41 @@
 import tkinter as tk
 from tkinter import colorchooser, messagebox, ttk
-from typing import List, Optional
+from typing import Dict, List, Optional
 
 from core.db_manager import DatabaseManager
-from core.normalizer import clean_text
+from core.normalizer import clean_text, normalize_arabic
+
+
+def _maximize_window(win: tk.Misc) -> None:
+    """فتح النافذة بكامل الشاشة على ويندوز مع بديل آمن."""
+    try:
+        win.state("zoomed")
+    except tk.TclError:
+        try:
+            w = win.winfo_screenwidth()
+            h = win.winfo_screenheight()
+            win.geometry(f"{w}x{h}+0+0")
+        except tk.TclError:
+            pass
+
+
+def _contrasting_text_color(hex_color: str) -> str:
+    """اختيار لون نص (أسود أو أبيض) واضح فوق لون الخلفية."""
+    c = clean_text(hex_color).lstrip("#")
+    if len(c) != 6:
+        return "#000000"
+    try:
+        r = int(c[0:2], 16)
+        g = int(c[2:4], 16)
+        b = int(c[4:6], 16)
+        luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0
+        return "#000000" if luminance > 0.55 else "#FFFFFF"
+    except ValueError:
+        return "#000000"
 
 
 class RulesWindow(tk.Toplevel):
-    """واجهة تفاعلية لإدارة وتعديل القواعد والترتيب والألوان وتسجيلها فوريًا في SQLite."""
+    """واجهة تفاعلية عربية (RTL) لإدارة وتعديل القواعد والترتيب والألوان وتسجيلها فوريًا في SQLite."""
 
     def __init__(
         self,
@@ -20,82 +48,169 @@ class RulesWindow(tk.Toplevel):
         self.detected_sheets = [clean_text(s) for s in (detected_sheets or []) if clean_text(s)]
 
         self.title("إدارة وتعديل القواعد والألوان والترتيب")
-        self.geometry("1120x700")
-        self.minsize(980, 620)
+        self.geometry("1320x780")
+        self.minsize(1060, 660)
         self.configure(bg="#F4F6F9")
 
         self.selected_rule_id: Optional[int] = None
         self.current_color_hex: str = "#D9E1F2"
+        self._color_tags_registered: set[str] = set()
 
         self._build_ui()
+        _maximize_window(self)
         self._load_sheets_list()
 
     def _build_ui(self) -> None:
         style = ttk.Style(self)
         style.theme_use("clam")
         style.configure("TLabel", font=("Tahoma", 10), background="#F4F6F9")
-        style.configure("TButton", font=("Tahoma", 10), padding=5)
-        style.configure("Treeview", font=("Tahoma", 10), rowheight=26)
+        style.configure("TButton", font=("Tahoma", 10), padding=6)
+        style.configure("Treeview", font=("Tahoma", 10), rowheight=30)
         style.configure("Treeview.Heading", font=("Tahoma", 10, "bold"))
 
-        # شريط اختيار الشيت وإعدادات الأعمدة
-        top_frame = ttk.LabelFrame(self, text="اختيار الشيت وإعدادات الأعمدة (حفظ فوري)", padding=10)
+        # ستايل بارز ومميز لزر حفظ إعدادات الأعمدة المهم
+        style.configure(
+            "SaveImportant.TButton",
+            font=("Tahoma", 10, "bold"),
+            padding=(12, 7),
+            background="#1F4E78",
+            foreground="#FFFFFF",
+        )
+        style.map(
+            "SaveImportant.TButton",
+            background=[("active", "#163856"), ("pressed", "#102940")],
+            foreground=[("active", "#FFFFFF"), ("pressed", "#FFFFFF")],
+        )
+
+        # 1) جزء اختيار الشيت وإعدادات الأعمدة
+        top_frame = ttk.LabelFrame(self, text="اختيار الشيت وإعدادات الأعمدة (حفظ فوري)", padding=12)
         top_frame.pack(fill="x", padx=12, pady=(10, 6))
 
-        tk.Label(top_frame, text="اسم الشيت:", font=("Tahoma", 10, "bold"), bg="#F4F6F9").grid(
-            row=0, column=0, padx=5, pady=4, sticky="e"
+        # الصف الأول: اختيار الشيت في اليمين + زر حفظ إعدادات الأعمدة المهم في أقصى اليسار
+        row1 = tk.Frame(top_frame, bg="#F4F6F9")
+        row1.pack(fill="x", pady=(0, 10))
+
+        sheet_group = tk.Frame(row1, bg="#F4F6F9")
+        sheet_group.pack(side="right")
+
+        tk.Label(sheet_group, text="اسم الشيت", font=("Tahoma", 10, "bold"), bg="#F4F6F9").pack(
+            side="right", padx=(0, 6)
         )
         self.sheet_var = tk.StringVar()
-        self.sheet_combo = ttk.Combobox(top_frame, textvariable=self.sheet_var, width=26, font=("Tahoma", 10))
-        self.sheet_combo.grid(row=0, column=1, padx=5, pady=4)
+        self.sheet_combo = ttk.Combobox(
+            sheet_group, textvariable=self.sheet_var, width=24, font=("Tahoma", 10), justify="center"
+        )
+        self.sheet_combo.pack(side="right", padx=(0, 10))
         self.sheet_combo.bind("<<ComboboxSelected>>", lambda _e: self._on_sheet_changed())
 
-        ttk.Button(top_frame, text="تحديد / إضافة شيت", command=self._on_add_or_select_sheet).grid(
-            row=0, column=2, padx=5, pady=4
+        ttk.Button(sheet_group, text="تحديد / إضافة شيت", command=self._on_add_or_select_sheet).pack(side="right")
+
+        # زر حفظ الإعدادات في أقصى اليسار مع إبراز واضح
+        ttk.Button(
+            row1,
+            text="💾 حفظ إعدادات الأعمدة والعودة للرئيسية",
+            style="SaveImportant.TButton",
+            command=self._save_sheet_columns_and_return,
+        ).pack(side="left", padx=(10, 0))
+
+        # الصف الثاني: كل حقل ملاصق لتسميته مع مسافات متساوية بين المجموعات
+        row2 = tk.Frame(top_frame, bg="#F4F6F9")
+        row2.pack(fill="x")
+
+        cols_spec = [
+            ("عمود الاسم", "name_col_var", "الاسم", 14),
+            ("عمود الرقم القومي", "nid_col_var", "الرقم القومي", 16),
+            ("عمود الجهة", "entity_col_var", "الجهة", 14),
+            ("عمود المهنة", "prof_col_var", "المهنة", 14),
+        ]
+
+        for idx, (label_text, attr_name, default_val, width) in enumerate(cols_spec):
+            grp = tk.Frame(row2, bg="#F4F6F9")
+            grp.pack(side="right", padx=(0, 28 if idx < len(cols_spec) - 1 else 0))
+
+            tk.Label(grp, text=label_text, font=("Tahoma", 10, "bold"), bg="#F4F6F9").pack(
+                side="right", padx=(0, 6)
+            )
+            var = tk.StringVar(value=default_val)
+            setattr(self, attr_name, var)
+            ttk.Entry(grp, textvariable=var, width=width, justify="center").pack(side="right")
+
+        # 2) المنتصف: بحث سريع + جدول القواعد + أزرار الترتيب (مع عدد القواعد أسفل الترتيب)
+        mid_frame = ttk.LabelFrame(
+            self,
+            text="قواعد الشيت المرتبة حسب الأولوية (الجهة المستهدفة = الجهة الجديدة التي يتحول إليها السجل)",
+            padding=10,
         )
-
-        tk.Label(top_frame, text="عمود الاسم:", bg="#F4F6F9").grid(row=0, column=3, padx=(15, 3), pady=4, sticky="e")
-        self.name_col_var = tk.StringVar(value="الاسم")
-        ttk.Entry(top_frame, textvariable=self.name_col_var, width=14).grid(row=0, column=4, padx=3, pady=4)
-
-        tk.Label(top_frame, text="عمود الرقم القومي:", bg="#F4F6F9").grid(row=0, column=5, padx=(10, 3), pady=4, sticky="e")
-        self.nid_col_var = tk.StringVar(value="الرقم القومي")
-        ttk.Entry(top_frame, textvariable=self.nid_col_var, width=15).grid(row=0, column=6, padx=3, pady=4)
-
-        tk.Label(top_frame, text="عمود الجهة:", bg="#F4F6F9").grid(row=1, column=3, padx=(15, 3), pady=4, sticky="e")
-        self.entity_col_var = tk.StringVar(value="الجهة")
-        ttk.Entry(top_frame, textvariable=self.entity_col_var, width=14).grid(row=1, column=4, padx=3, pady=4)
-
-        tk.Label(top_frame, text="عمود المهنة:", bg="#F4F6F9").grid(row=1, column=5, padx=(10, 3), pady=4, sticky="e")
-        self.prof_col_var = tk.StringVar(value="المهنة")
-        ttk.Entry(top_frame, textvariable=self.prof_col_var, width=15).grid(row=1, column=6, padx=3, pady=4)
-
-        ttk.Button(top_frame, text="حفظ إعدادات الأعمدة", command=self._save_sheet_columns).grid(
-            row=1, column=1, padx=5, pady=4, sticky="w"
-        )
-
-        # المنتصف: جدول القواعد المرتبة + أزرار التحكم بالترتيب
-        mid_frame = ttk.LabelFrame(self, text="قواعد الشيت المرتبة حسب الأولوية", padding=10)
         mid_frame.pack(fill="both", expand=True, padx=12, pady=6)
 
-        table_container = tk.Frame(mid_frame, bg="#F4F6F9")
-        table_container.pack(side="right", fill="both", expand=True)
+        search_bar = tk.Frame(mid_frame, bg="#F4F6F9")
+        search_bar.pack(fill="x", pady=(0, 8))
+        tk.Label(search_bar, text="بحث سريع في القواعد", font=("Tahoma", 9, "bold"), bg="#F4F6F9").pack(
+            side="right", padx=(0, 6)
+        )
+        self.search_var = tk.StringVar()
+        self.search_var.trace_add("write", lambda *_args: self._refresh_rules_table())
+        ttk.Entry(search_bar, textvariable=self.search_var, width=32, justify="center").pack(side="right", padx=6)
+        ttk.Button(search_bar, text="مسح البحث", command=lambda: self.search_var.set("")).pack(side="right", padx=4)
 
-        columns = ("priority", "rule_type", "entity", "profession", "target_entity", "color")
+        body_row = tk.Frame(mid_frame, bg="#F4F6F9")
+        body_row.pack(fill="both", expand=True)
+
+        # لوحة أزرار الترتيب في اليمين + عدد القواعد في الأسفل تمامًا
+        order_panel = tk.Frame(body_row, bg="#F4F6F9")
+        order_panel.pack(side="right", fill="y", padx=(0, 12))
+
+        tk.Label(order_panel, text="ترتيب الأولوية", font=("Tahoma", 10, "bold"), bg="#F4F6F9").pack(pady=(0, 8))
+        ttk.Button(
+            order_panel,
+            text="▲ نقل لأعلى (أولوية أعلى)",
+            width=22,
+            command=lambda: self._move_selected_rule("up"),
+        ).pack(pady=4)
+        ttk.Button(
+            order_panel,
+            text="▼ نقل لأسفل (أولوية أقل)",
+            width=22,
+            command=lambda: self._move_selected_rule("down"),
+        ).pack(pady=4)
+        ttk.Button(order_panel, text="↺ تفريغ الحقول", width=22, command=self._clear_form).pack(pady=(20, 4))
+        ttk.Button(order_panel, text="🗑 حذف القاعدة المحددة", width=22, command=self._delete_selected_rule).pack(
+            pady=4
+        )
+
+        # وضع عدد القواعد في أسفل لوحة ترتيب الأولوية
+        tk.Frame(order_panel, bg="#F4F6F9").pack(expand=True, fill="y")
+        self.rules_count_var = tk.StringVar(value="عدد القواعد: 0")
+        tk.Label(
+            order_panel,
+            textvariable=self.rules_count_var,
+            font=("Tahoma", 10, "bold"),
+            fg="#1F4E78",
+            bg="#E9EEF5",
+            relief="groove",
+            borderwidth=1,
+            padx=10,
+            pady=6,
+        ).pack(side="bottom", fill="x", pady=(10, 0))
+
+        # جدول القواعد: الترتيب أول عمود على اليمين
+        table_container = tk.Frame(body_row, bg="#F4F6F9")
+        table_container.pack(side="left", fill="both", expand=True)
+
+        columns = ("target_entity", "profession", "entity", "rule_type", "priority")
         self.tree = ttk.Treeview(table_container, columns=columns, show="headings", selectmode="browse")
-        self.tree.heading("priority", text="الترتيب")
-        self.tree.heading("rule_type", text="نوع القاعدة")
-        self.tree.heading("entity", text="الجهة")
-        self.tree.heading("profession", text="المهنة")
-        self.tree.heading("target_entity", text="الجهة المستهدفة")
-        self.tree.heading("color", text="اللون")
 
-        self.tree.column("priority", width=75, anchor="center")
+        self.tree.heading("priority", text="الترتيب", anchor="center")
+        self.tree.heading("rule_type", text="نوع القاعدة", anchor="center")
+        self.tree.heading("entity", text="الجهة الأصلية", anchor="center")
+        self.tree.heading("profession", text="المهنة", anchor="center")
+        self.tree.heading("target_entity", text="الجهة المستهدفة (الجديدة)", anchor="center")
+
+        self.tree.column("priority", width=90, anchor="center")
         self.tree.column("rule_type", width=140, anchor="center")
-        self.tree.column("entity", width=220, anchor="e")
-        self.tree.column("profession", width=180, anchor="e")
-        self.tree.column("target_entity", width=220, anchor="e")
-        self.tree.column("color", width=110, anchor="center")
+        self.tree.column("entity", width=260, anchor="center")
+        self.tree.column("profession", width=190, anchor="center")
+        self.tree.column("target_entity", width=310, anchor="center")
 
         scrollbar = ttk.Scrollbar(table_container, orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scrollbar.set)
@@ -103,65 +218,89 @@ class RulesWindow(tk.Toplevel):
         scrollbar.pack(side="left", fill="y")
         self.tree.bind("<<TreeviewSelect>>", self._on_rule_selected)
 
-        order_panel = tk.Frame(mid_frame, bg="#F4F6F9")
-        order_panel.pack(side="left", fill="y", padx=(0, 10))
-
-        tk.Label(order_panel, text="ترتيب الأولوية", font=("Tahoma", 10, "bold"), bg="#F4F6F9").pack(pady=(0, 8))
-        ttk.Button(order_panel, text="▲ نقل لأعلى", width=16, command=lambda: self._move_selected_rule("up")).pack(pady=4)
-        ttk.Button(order_panel, text="▼ نقل لأسفل", width=16, command=lambda: self._move_selected_rule("down")).pack(pady=4)
-        ttk.Button(order_panel, text="تفريغ الحقول", width=16, command=self._clear_form).pack(pady=(20, 4))
-        ttk.Button(order_panel, text="حذف القاعدة", width=16, command=self._delete_selected_rule).pack(pady=4)
-
-        # الأسفل: نموذج إضافة/تعديل قاعدة + اختيار لون الجهة المستهدفة
-        form_frame = ttk.LabelFrame(self, text="إضافة / تعديل قاعدة ولون الجهة المستهدفة (تسجيل فوري)", padding=10)
+        # 3) الأسفل: جزء إضافة / تعديل قاعدة ولون الجهة الجديدة (تنسيق متوازن ومسافات واضحة)
+        form_frame = ttk.LabelFrame(
+            self,
+            text="إضافة / تعديل قاعدة ولون الجهة المستهدفة / الجديدة (تسجيل فوري)",
+            padding=12,
+        )
         form_frame.pack(fill="x", padx=12, pady=(6, 12))
 
-        tk.Label(form_frame, text="نوع القاعدة:", bg="#F4F6F9").grid(row=0, column=0, padx=5, pady=5, sticky="e")
+        form_row1 = tk.Frame(form_frame, bg="#F4F6F9")
+        form_row1.pack(fill="x", pady=(0, 10))
+
+        # مجموعة 1: نوع القاعدة
+        g_type = tk.Frame(form_row1, bg="#F4F6F9")
+        g_type.pack(side="right", padx=(0, 28))
+        tk.Label(g_type, text="نوع القاعدة", font=("Tahoma", 10, "bold"), bg="#F4F6F9").pack(
+            side="right", padx=(0, 6)
+        )
         self.rule_type_var = tk.StringVar(value="جهة فقط")
         self.rule_type_combo = ttk.Combobox(
-            form_frame,
+            g_type,
             textvariable=self.rule_type_var,
             values=["جهة فقط", "جهة + مهنة"],
             state="readonly",
             width=16,
             font=("Tahoma", 10),
+            justify="center",
         )
-        self.rule_type_combo.grid(row=0, column=1, padx=5, pady=5)
+        self.rule_type_combo.pack(side="right")
         self.rule_type_combo.bind("<<ComboboxSelected>>", lambda _e: self._toggle_profession_field())
 
-        tk.Label(form_frame, text="الجهة الأصلية:", bg="#F4F6F9").grid(row=0, column=2, padx=5, pady=5, sticky="e")
+        # مجموعة 2: الجهة الأصلية
+        g_entity = tk.Frame(form_row1, bg="#F4F6F9")
+        g_entity.pack(side="right", padx=(0, 28))
+        tk.Label(g_entity, text="الجهة الأصلية", font=("Tahoma", 10, "bold"), bg="#F4F6F9").pack(
+            side="right", padx=(0, 6)
+        )
         self.entity_var = tk.StringVar()
-        ttk.Entry(form_frame, textvariable=self.entity_var, width=24).grid(row=0, column=3, padx=5, pady=5)
+        ttk.Entry(g_entity, textvariable=self.entity_var, width=28, justify="center").pack(side="right")
 
-        tk.Label(form_frame, text="المهنة:", bg="#F4F6F9").grid(row=0, column=4, padx=5, pady=5, sticky="e")
+        # مجموعة 3: المهنة
+        g_prof = tk.Frame(form_row1, bg="#F4F6F9")
+        g_prof.pack(side="right")
+        tk.Label(g_prof, text="المهنة", font=("Tahoma", 10, "bold"), bg="#F4F6F9").pack(side="right", padx=(0, 6))
         self.profession_var = tk.StringVar()
-        self.profession_entry = ttk.Entry(form_frame, textvariable=self.profession_var, width=22)
-        self.profession_entry.grid(row=0, column=5, padx=5, pady=5)
+        self.profession_entry = ttk.Entry(g_prof, textvariable=self.profession_var, width=24, justify="center")
+        self.profession_entry.pack(side="right")
 
-        tk.Label(form_frame, text="الجهة المستهدفة:", bg="#F4F6F9").grid(row=1, column=0, padx=5, pady=5, sticky="e")
+        form_row2 = tk.Frame(form_frame, bg="#F4F6F9")
+        form_row2.pack(fill="x")
+
+        # مجموعة 4: الجهة المستهدفة (الجديدة)
+        g_target = tk.Frame(form_row2, bg="#F4F6F9")
+        g_target.pack(side="right", padx=(0, 28))
+        tk.Label(g_target, text="الجهة المستهدفة (الجديدة)", font=("Tahoma", 10, "bold"), bg="#F4F6F9").pack(
+            side="right", padx=(0, 6)
+        )
         self.target_var = tk.StringVar()
-        ttk.Entry(form_frame, textvariable=self.target_var, width=24).grid(row=1, column=1, columnspan=2, padx=5, pady=5, sticky="ew")
+        ttk.Entry(g_target, textvariable=self.target_var, width=30, justify="center").pack(side="right")
 
-        tk.Label(form_frame, text="لون الجهة:", bg="#F4F6F9").grid(row=1, column=3, padx=5, pady=5, sticky="e")
-        color_box = tk.Frame(form_frame, bg="#F4F6F9")
-        color_box.grid(row=1, column=4, padx=5, pady=5, sticky="w")
-
+        # مجموعة 5: لون الجهة الجديدة
+        g_color = tk.Frame(form_row2, bg="#F4F6F9")
+        g_color.pack(side="right", padx=(0, 28))
+        tk.Label(g_color, text="لون الجهة الجديدة", font=("Tahoma", 10, "bold"), bg="#F4F6F9").pack(
+            side="right", padx=(0, 6)
+        )
         self.color_preview = tk.Label(
-            color_box,
-            text=self.current_color_hex,
+            g_color,
+            text="        ",
             bg=self.current_color_hex,
-            width=10,
+            fg="#000000",
+            width=12,
             relief="solid",
             borderwidth=1,
-            font=("Tahoma", 9, "bold"),
+            font=("Tahoma", 10, "bold"),
         )
-        self.color_preview.pack(side="right", padx=(0, 6))
-        ttk.Button(color_box, text="اختيار لون", command=self._pick_color).pack(side="right")
+        self.color_preview.pack(side="right", padx=(0, 8))
+        ttk.Button(g_color, text="🎨 اختيار لون", command=self._pick_color).pack(side="right")
 
-        btn_actions = tk.Frame(form_frame, bg="#F4F6F9")
-        btn_actions.grid(row=1, column=5, padx=5, pady=5, sticky="e")
-        ttk.Button(btn_actions, text="إضافة قاعدة جديدة", command=self._add_rule).pack(side="right", padx=4)
-        ttk.Button(btn_actions, text="حفظ التعديل", command=self._update_rule).pack(side="right", padx=4)
+        # مجموعة 6: أزرار الإضافة والتعديل في اليسار
+        g_btns = tk.Frame(form_row2, bg="#F4F6F9")
+        g_btns.pack(side="left")
+        ttk.Button(g_btns, text="💾 حفظ تعديل القاعدة", command=self._update_rule).pack(side="left", padx=(6, 0))
+        ttk.Button(g_btns, text="+ إضافة كقاعدة جديدة", command=self._add_rule).pack(side="left", padx=(6, 0))
 
         self._toggle_profession_field()
 
@@ -209,9 +348,10 @@ class RulesWindow(tk.Toplevel):
         self._refresh_rules_table()
         self._clear_form()
 
-    def _save_sheet_columns(self) -> None:
+    def _save_sheet_columns_and_return(self) -> None:
         sheet_name = clean_text(self.sheet_var.get())
         if not sheet_name:
+            messagebox.showwarning("تنبيه", "من فضلك اختر اسم الشيت أولًا.", parent=self)
             return
         current_settings = self.db.get_sheet_settings(sheet_name)
         self.db.update_sheet_settings(
@@ -223,7 +363,21 @@ class RulesWindow(tk.Toplevel):
             fallback_mode=current_settings.get("fallback_mode", "error"),
             fallback_note=current_settings.get("fallback_note", "لم تنطبق أي قاعدة على هذا السجل"),
         )
-        messagebox.showinfo("تم الحفظ", "تم حفظ إعدادات الأعمدة للشيت فورًا.", parent=self)
+        messagebox.showinfo("تم الحفظ", "تم حفظ إعدادات الأعمدة والعودة للواجهة الرئيسية.", parent=self)
+        self.destroy()
+
+    def _apply_row_color_tag(self, hex_color: str) -> str:
+        c = clean_text(hex_color).upper()
+        if not c.startswith("#"):
+            c = f"#{c}"
+        tag_name = f"color_{c.lstrip('#')}"
+        if tag_name not in self._color_tags_registered:
+            try:
+                self.tree.tag_configure(tag_name, background=c, foreground=_contrasting_text_color(c))
+                self._color_tags_registered.add(tag_name)
+            except tk.TclError:
+                return ""
+        return tag_name
 
     def _refresh_rules_table(self) -> None:
         for item in self.tree.get_children():
@@ -234,23 +388,37 @@ class RulesWindow(tk.Toplevel):
             return
 
         rules = self.db.get_rules(sheet_name)
-        colors = self.db.get_entity_colors(sheet_name)
+        colors: Dict[str, str] = self.db.get_entity_colors(sheet_name)
+        self.rules_count_var.set(f"عدد القواعد: {len(rules)}")
+
+        query = normalize_arabic(self.search_var.get())
 
         for r in rules:
             r_type_ar = "جهة + مهنة" if r["rule_type"] == "entity_profession" else "جهة فقط"
             c_hex = colors.get(r["target_entity"], "#D9E1F2")
+
+            if query:
+                haystack = normalize_arabic(
+                    f"{r['priority']} {r_type_ar} {r['entity']} {r['profession']} {r['target_entity']}"
+                )
+                if query not in haystack:
+                    continue
+
+            tag_name = self._apply_row_color_tag(c_hex)
+            tags = (tag_name,) if tag_name else ()
+
             self.tree.insert(
                 "",
                 "end",
                 iid=str(r["id"]),
                 values=(
-                    r["priority"],
-                    r_type_ar,
-                    r["entity"],
-                    r["profession"] or "-",
                     r["target_entity"],
-                    c_hex,
+                    r["profession"] or "-",
+                    r["entity"],
+                    r_type_ar,
+                    r["priority"],
                 ),
+                tags=tags,
             )
 
     def _on_rule_selected(self, _event=None) -> None:
@@ -280,13 +448,13 @@ class RulesWindow(tk.Toplevel):
             c = f"#{c}"
         self.current_color_hex = c
         try:
-            self.color_preview.configure(text=c, bg=c)
+            self.color_preview.configure(bg=c, fg=_contrasting_text_color(c), text="        ")
         except tk.TclError:
             self.current_color_hex = "#D9E1F2"
-            self.color_preview.configure(text="#D9E1F2", bg="#D9E1F2")
+            self.color_preview.configure(bg="#D9E1F2", fg="#000000", text="        ")
 
     def _pick_color(self) -> None:
-        chosen = colorchooser.askcolor(color=self.current_color_hex, title="اختيار لون الجهة المستهدفة", parent=self)
+        chosen = colorchooser.askcolor(color=self.current_color_hex, title="اختيار لون الجهة الجديدة", parent=self)
         if chosen and chosen[1]:
             self._set_color_preview(chosen[1])
             target = clean_text(self.target_var.get())
@@ -313,7 +481,11 @@ class RulesWindow(tk.Toplevel):
         profession = clean_text(self.profession_var.get()) if r_type == "entity_profession" else ""
 
         if not sheet_name or not entity or not target:
-            messagebox.showwarning("بيانات ناقصة", "من فضلك أدخل اسم الشيت والجهة الأصلية والجهة المستهدفة.", parent=self)
+            messagebox.showwarning(
+                "بيانات ناقصة",
+                "من فضلك أدخل اسم الشيت والجهة الأصلية والجهة المستهدفة (الجديدة).",
+                parent=self,
+            )
             return
         if r_type == "entity_profession" and not profession:
             messagebox.showwarning("بيانات ناقصة", "من فضلك أدخل المهنة عند اختيار قاعدة (جهة + مهنة).", parent=self)
@@ -343,7 +515,11 @@ class RulesWindow(tk.Toplevel):
         profession = clean_text(self.profession_var.get()) if r_type == "entity_profession" else ""
 
         if not entity or not target:
-            messagebox.showwarning("بيانات ناقصة", "من فضلك أدخل الجهة الأصلية والجهة المستهدفة.", parent=self)
+            messagebox.showwarning(
+                "بيانات ناقصة",
+                "من فضلك أدخل الجهة الأصلية والجهة المستهدفة (الجديدة).",
+                parent=self,
+            )
             return
         if r_type == "entity_profession" and not profession:
             messagebox.showwarning("بيانات ناقصة", "من فضلك أدخل المهنة عند اختيار قاعدة (جهة + مهنة).", parent=self)
@@ -372,14 +548,3 @@ class RulesWindow(tk.Toplevel):
         self.db.delete_rule(self.selected_rule_id)
         self._clear_form()
         self._refresh_rules_table()
-
-    def _move_selected_rule(self, direction: str) -> None:
-        if self.selected_rule_id is None:
-            messagebox.showwarning("تنبيه", "اختر قاعدة من الجدول لتحريكها.", parent=self)
-            return
-        rule_id = self.selected_rule_id
-        self.db.move_rule(rule_id, direction)
-        self._refresh_rules_table()
-        if str(rule_id) in self.tree.get_children():
-            self.tree.selection_set(str(rule_id))
-            self.tree.see(str(rule_id))

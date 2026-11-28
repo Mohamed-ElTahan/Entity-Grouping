@@ -25,6 +25,13 @@ class ReportWindow(tk.Toplevel):
         self._build_ui()
         self._populate_sheets_table()
         self._populate_entities_table()
+        try:
+            self.state("zoomed")
+        except tk.TclError:
+            try:
+                self.geometry(f"{self.winfo_screenwidth()}x{self.winfo_screenheight()}+0+0")
+            except tk.TclError:
+                pass
 
     def _build_ui(self) -> None:
         style = ttk.Style(self)

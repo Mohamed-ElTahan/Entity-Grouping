@@ -32,6 +32,13 @@ class MainWindow(tk.Tk):
         self.detected_sheets: List[str] = []
 
         self._build_ui()
+        try:
+            self.state("zoomed")
+        except tk.TclError:
+            try:
+                self.geometry(f"{self.winfo_screenwidth()}x{self.winfo_screenheight()}+0+0")
+            except tk.TclError:
+                pass
 
     def _build_ui(self) -> None:
         style = ttk.Style(self)
