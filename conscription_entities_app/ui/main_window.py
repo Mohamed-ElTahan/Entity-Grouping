@@ -1,3 +1,4 @@
+from datetime import datetime
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
@@ -27,8 +28,8 @@ class MainWindow(tk.Tk):
         self.configure(bg="#F4F6F9")
 
         self.input_path_var = tk.StringVar()
-        self.output_path_var = tk.StringVar()
-        self.status_var = tk.StringVar(value="جاهز — اختر ملف الإدخال ومكان الحفظ للبدء.")
+        self.output_dir_var = tk.StringVar()
+        self.status_var = tk.StringVar(value="جاهز — اختر ملف الإدخال ومجلد الحفظ للبدء.")
         self.detected_sheets: List[str] = []
 
         self._build_ui()
@@ -82,14 +83,14 @@ class MainWindow(tk.Tk):
             row=0, column=0, padx=(0, 4), pady=8
         )
 
-        # ملف الإخراج (من اليمين لليسار: تسمية -> خانة -> زر)
-        tk.Label(card, text="مكان حفظ ملف الإخراج", font=("Tahoma", 10, "bold"), bg="#F4F6F9").grid(
+        # مجلد الحفظ الأساسي (من اليمين لليسار: تسمية -> خانة -> زر)
+        tk.Label(card, text="مجلد حفظ النتائج", font=("Tahoma", 10, "bold"), bg="#F4F6F9").grid(
             row=1, column=2, padx=(10, 0), pady=8, sticky="e"
         )
-        ttk.Entry(card, textvariable=self.output_path_var, font=("Tahoma", 10)).grid(
+        ttk.Entry(card, textvariable=self.output_dir_var, font=("Tahoma", 10)).grid(
             row=1, column=1, padx=8, pady=8, sticky="ew"
         )
-        ttk.Button(card, text="💾 اختيار مكان الحفظ", width=22, command=self._browse_output).grid(
+        ttk.Button(card, text="📁 اختيار مجلد الحفظ", width=22, command=self._browse_output_dir).grid(
             row=1, column=0, padx=(0, 4), pady=8
         )
 
@@ -137,10 +138,8 @@ class MainWindow(tk.Tk):
         self.input_path_var.set(file_path)
         in_p = Path(file_path)
 
-        # اقتراح اسم تلقائي لملف الإخراج في نفس المجلد إذا لم يُحدد مسبقًا
-        if not self.output_path_var.get().strip():
-            suggested_out = in_p.parent / f"{in_p.stem}_المجمع_والمصنف.xlsx"
-            self.output_path_var.set(str(suggested_out))
+        if not self.output_dir_var.get().strip():
+            self.output_dir_var.set(str(in_p.parent))
 
         try:
             xl = pd.ExcelFile(str(in_p))
@@ -151,22 +150,19 @@ class MainWindow(tk.Tk):
         except Exception as exc:
             messagebox.showerror("خطأ في قراءة الملف", f"تعذر قراءة شيتات ملف الإكسيل:\n{exc}", parent=self)
 
-    def _browse_output(self) -> None:
-        initial_name = "النتيجة_النهائية.xlsx"
-        if self.input_path_var.get().strip():
-            in_p = Path(self.input_path_var.get().strip())
-            initial_name = f"{in_p.stem}_المجمع_والمصنف.xlsx"
+    def _browse_output_dir(self) -> None:
+        initial_dir = self.output_dir_var.get().strip()
+        if not initial_dir and self.input_path_var.get().strip():
+            initial_dir = str(Path(self.input_path_var.get().strip()).parent)
 
-        file_path = filedialog.asksaveasfilename(
+        selected_dir = filedialog.askdirectory(
             parent=self,
-            title="اختر مكان وحفظ ملف الإكسيل الخارج",
-            defaultextension=".xlsx",
-            initialfile=initial_name,
-            filetypes=[("ملفات إكسيل", "*.xlsx")],
+            title="اختر مجلد حفظ النتائج",
+            initialdir=initial_dir or None,
         )
-        if file_path:
-            self.output_path_var.set(file_path)
-            self.status_var.set("تم تحديد مكان حفظ ملف الإخراج.")
+        if selected_dir:
+            self.output_dir_var.set(selected_dir)
+            self.status_var.set("تم تحديد مجلد حفظ النتائج.")
 
     def _open_rules_window(self) -> None:
         win = RulesWindow(self, db_manager=self.db, detected_sheets=self.detected_sheets)
@@ -174,28 +170,34 @@ class MainWindow(tk.Tk):
 
     def _run_processing(self) -> None:
         in_path = self.input_path_var.get().strip()
-        out_path = self.output_path_var.get().strip()
+        out_base_dir = self.output_dir_var.get().strip()
 
         if not in_path or not Path(in_path).exists():
             messagebox.showwarning("ملف الإدخال مطلوب", "من فضلك اختر ملف إكسيل صحيح للإدخال أولًا.", parent=self)
             return
 
-        if not out_path:
-            messagebox.showwarning("مكان الحفظ مطلوب", "من فضلك حدد مسار حفظ ملف الإكسيل الخارج.", parent=self)
+        if not out_base_dir:
+            messagebox.showwarning("مجلد الحفظ مطلوب", "من فضلك اختر مجلد حفظ النتائج أولًا.", parent=self)
             return
 
         try:
-            self.status_var.set("جاري قراءة الشيتات وتطبيق القواعد وبناء شيت المجمع...")
+            self.status_var.set("جاري إنشاء مجلد النتيجة وتطبيق القواعد وبناء الشيتات...")
             self.update_idletasks()
 
-            result = self.processor.process_workbook(input_path=in_path, output_path=out_path)
+            stamp = datetime.now().strftime("%Y-%m-%d-%H-%M-%S")
+            run_folder = Path(out_base_dir) / f"تجميعة الجهات-{stamp}"
+            run_folder.mkdir(parents=True, exist_ok=True)
+
+            out_xlsx_path = run_folder / "تجميعة_الجهات.xlsx"
+
+            result = self.processor.process_workbook(input_path=in_path, output_path=str(out_xlsx_path))
             report = self.reporter.build_report(result)
 
-            # حفظ نسخة تلقائية لتقرير المراجعة بجانب ملف الإخراج
-            auto_audit_path = str(Path(out_path).parent / "تقرير_المراجعة.xlsx")
+            # حفظ تقرير المراجعة مباشرة داخل نفس المجلد (تجميعة الجهات-التاريخ-الوقت)
+            auto_audit_path = str(run_folder / "تقرير_المراجعة.xlsx")
             self.reporter.export_audit_excel(report, auto_audit_path)
 
-            self.status_var.set("تمت المعالجة وحفظ الملف وتقرير المراجعة بنجاح.")
+            self.status_var.set(f"تمت المعالجة بنجاح — تم الحفظ في: {run_folder}")
             ReportWindow(self, report_data=report)
         except Exception as exc:
             self.status_var.set("حدث خطأ أثناء المعالجة.")

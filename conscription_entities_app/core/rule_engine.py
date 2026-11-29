@@ -12,13 +12,14 @@ class RuleEvaluationResult:
     note: str
     locked: bool
     matched_rule_id: Optional[int] = None
+    matched_rule_type: Optional[str] = None
+    matched_profession: str = ""
 
 
 class RuleEngine:
     """محرك تطبيق القواعد بالترتيب مع قفل السطر بعد أول تغيير."""
 
     def __init__(self, rules: List[Dict[str, Any]], fallback_mode: str = "error", fallback_note: str = ""):
-        # ترتيب القواعد حسب الأولوية تصاعديًا، وتجاهل القواعد المعطلة
         active_rules = [r for r in rules if r.get("enabled", 1)]
         self.rules = sorted(active_rules, key=lambda r: (int(r.get("priority", 999999)), int(r.get("id", 0))))
         self.fallback_mode = (fallback_mode or "error").strip().lower()
@@ -30,7 +31,7 @@ class RuleEngine:
         norm_entity: str,
         norm_profession: str,
     ) -> bool:
-        """التحقق من انطباق قاعدة واحدة على الجهة (والمنهة إذا كانت القاعدة مركبة)."""
+        """التحقق من انطباق قاعدة واحدة على الجهة (والتشغيل إذا كانت القاعدة مركبة)."""
         rule_type = rule.get("rule_type", "entity_only")
         norm_rule_entity = normalize_arabic(rule.get("entity", ""))
         norm_rule_profession = normalize_arabic(rule.get("profession", ""))
@@ -42,12 +43,10 @@ class RuleEngine:
             return False
 
         if rule_type == "entity_profession":
-            # قاعدة مركبة: تطابق الجهة + المهنة معًا
             if not norm_rule_profession:
                 return False
             return norm_profession == norm_rule_profession
 
-        # قاعدة تعتمد على الجهة فقط
         return True
 
     def evaluate_record(
@@ -88,22 +87,23 @@ class RuleEngine:
                     )
 
                 rule_type = rule.get("rule_type", "entity_only")
+                rule_prof = clean_text(rule.get("profession", "")) or profession_clean
                 rule_desc = (
-                    f"قاعدة (جهة + مهنة): {old_entity_clean} / {profession_clean}"
+                    f"قاعدة (جهة + تشغيل): {old_entity_clean} / {rule_prof}"
                     if rule_type == "entity_profession"
                     else f"قاعدة (جهة): {old_entity_clean}"
                 )
 
-                # تم التغيير وقفل السطر لعدم إعادة تغييره بقواعد لاحقة
                 return RuleEvaluationResult(
                     new_entity=target_entity,
                     status="changed",
                     note=f"تم التحويل إلى ({target_entity}) عبر {rule_desc}",
                     locked=True,
                     matched_rule_id=rule.get("id"),
+                    matched_rule_type=rule_type,
+                    matched_profession=rule_prof if rule_type == "entity_profession" else "",
                 )
 
-        # لم تطابق أي قاعدة
         if self.fallback_mode == "unchanged":
             return RuleEvaluationResult(
                 new_entity=old_entity_clean,
