@@ -4,7 +4,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 from typing import List
 
-import pandas as pd
+import openpyxl
 
 from core.db_manager import DatabaseManager
 from core.processor import WorkbookProcessor
@@ -130,7 +130,7 @@ class MainWindow(tk.Tk):
         file_path = filedialog.askopenfilename(
             parent=self,
             title="اختر ملف الإكسيل المدخل",
-            filetypes=[("ملفات إكسيل", "*.xlsx *.xls")],
+            filetypes=[("ملفات إكسيل", "*.xlsx *.xlsm")],
         )
         if not file_path:
             return
@@ -141,14 +141,18 @@ class MainWindow(tk.Tk):
         if not self.output_dir_var.get().strip():
             self.output_dir_var.set(str(in_p.parent))
 
+        wb = None
         try:
-            xl = pd.ExcelFile(str(in_p))
-            self.detected_sheets = list(xl.sheet_names)
+            wb = openpyxl.load_workbook(str(in_p), read_only=True, data_only=True)
+            self.detected_sheets = list(wb.sheetnames)
             for s in self.detected_sheets:
                 self.db.ensure_sheet_exists(s)
             self.status_var.set(f"تم تحميل الملف بنجاح — عدد الشيتات المكتشفة: {len(self.detected_sheets)}")
         except Exception as exc:
             messagebox.showerror("خطأ في قراءة الملف", f"تعذر قراءة شيتات ملف الإكسيل:\n{exc}", parent=self)
+        finally:
+            if wb is not None:
+                wb.close()
 
     def _browse_output_dir(self) -> None:
         initial_dir = self.output_dir_var.get().strip()
